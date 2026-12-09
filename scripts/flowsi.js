@@ -303,6 +303,7 @@ const WIRE_ERRORS = {
   AUTH_FAILED: 'The phone refused the request. Access was revoked on the phone, or the two clocks differ by more than 5 minutes. Pair again if the clocks are right.',
   AGENT_EXPIRED: `Access has ended. Ask the user to renew it on the phone (${RENEW_HINT}) and try again, or run \`pair\` again.`,
   AGENT_READ_ONLY: `This assistant may only read. Ask the user to turn on 允许提交账目 on the phone (${RENEW_HINT}), then run \`submit\` again.`,
+  LEDGER_CHANGED: 'The user pointed this assistant at another ledger on the phone, so a batch prepared from the previous ledger is refused. Run `fetch` again, then rebuild the batch from the new data (its "ledgerId" must be the new overview.ledger.id).',
   FORBIDDEN: 'This ledger can no longer be used (it was deleted or is no longer owned by this phone).',
 };
 
@@ -324,9 +325,20 @@ async function exchange(conversation, link, type, payload, answerType) {
   return reply;
 }
 
+/**
+ * One page of a read. A read follows the phone: the user may have pointed this
+ * assistant at another ledger there, and the answer says which ledger it is
+ * about. The first page of a read (the overview) adopts that ledger; a change
+ * in the middle of a read would mix two ledgers, so it aborts.
+ */
 async function request(conversation, link, payload) {
   const reply = await exchange(conversation, link, 'agent_export', payload, 'agent_data');
   if (reply.part !== payload.part) throw new Error('PROTOCOL');
+  if (typeof reply.ledgerId === 'string' && reply.ledgerId !== link.ledgerId) {
+    if (payload.part !== 'overview') throw new Error('LEDGER_SWITCHED_MIDWAY');
+    link.ledgerId = reply.ledgerId;
+  }
+  if (typeof reply.ledgerName === 'string' && reply.ledgerName) link.ledgerName = reply.ledgerName;
   return reply;
 }
 
@@ -335,6 +347,9 @@ function failFromConversation(error, retryCommand) {
   if (error.wire) {
     const known = WIRE_ERRORS[error.message] || `The phone answered ${error.message}.`;
     fail(error.message, error.detail ? `${known} (${error.detail})` : known);
+  }
+  if (error.message === 'LEDGER_SWITCHED_MIDWAY') {
+    fail('LEDGER_CHANGED', `The ledger was switched on the phone in the middle of the read, so nothing was saved. Run \`${retryCommand}\` again.`);
   }
   if (error.message === 'UNREACHABLE' || error.message === 'TIMEOUT') {
     fail('PHONE_UNREACHABLE', `The connection to the phone dropped. Keep flowsi open on screen until it finishes, then run \`${retryCommand}\` again.`);
@@ -378,7 +393,13 @@ async function fetchLedger(options) {
   let conversation;
   try {
     conversation = await openConversation(host, link.port);
+    const before = { id: link.ledgerId, name: link.ledgerName };
     const overview = (await request(conversation, link, { part: 'overview' })).data;
+    // Adopted by `request` when the phone answered about another ledger.
+    const ledgerChanged = link.ledgerId !== before.id
+      ? { from: before, to: { id: link.ledgerId, name: link.ledgerName } }
+      : null;
+    if (ledgerChanged) log(`The phone now gives this assistant "${link.ledgerName}" instead of "${before.name}".`);
     log(`Reading "${overview.ledger.name}" (${overview.transactions.count} entries)…`);
     const transactions = await readPaged(conversation, link, 'transactions', filter, n => log(`  entries ${n}`));
     const links = await readPaged(conversation, link, 'links', {}, () => {});
@@ -404,6 +425,10 @@ async function fetchLedger(options) {
         ? { from: transactions[0].date, to: transactions[transactions.length - 1].date }
         : null,
       accessEnds: new Date(link.expiresAt).toISOString(),
+      ...(ledgerChanged ? {
+        ledgerChanged,
+        note: `The user switched this assistant from "${ledgerChanged.from.name}" to "${ledgerChanged.to.name}" on the phone. Everything read before is about the previous ledger: do not use it for this one, and rebuild any batch that was prepared from it.`,
+      } : {}),
     });
   } catch (error) {
     failFromConversation(error, 'fetch');
@@ -432,6 +457,10 @@ function readBatch(file) {
   if (typeof batch.batchId !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(batch.batchId)) {
     fail('BAD_BATCH', '"batchId" is required: 1-64 characters of letters, digits, ".", "_" or "-". Keep it the same when retrying the same input.');
   }
+  // Ties the batch to the ledger its account and category names came from.
+  if (typeof batch.ledgerId !== 'string' || !batch.ledgerId) {
+    fail('BAD_BATCH', '"ledgerId" is required: copy overview.ledger.id from the data file the batch was prepared from.');
+  }
   if (!Array.isArray(batch.entries) || batch.entries.length === 0) fail('BAD_BATCH', '"entries" must be a non-empty array.');
   if (batch.entries.length > BATCH_MAX_ENTRIES) fail('BAD_BATCH', `At most ${BATCH_MAX_ENTRIES} entries per batch; split it into several files with different batchIds.`);
   const tempIds = batch.entries.map((entry, index) => (entry && typeof entry.tempId === 'string' && entry.tempId.trim() ? entry.tempId.trim() : String(index + 1)));
@@ -445,7 +474,14 @@ async function submit(options) {
   if (typeof options.file !== 'string') fail('USAGE', 'Usage: flowsi.js submit --file <batch.json> [--ledger <name|id>] [--wait [minutes]]');
   const batch = readBatch(options.file);
   const state = loadState();
-  const link = pickLink(state, typeof options.ledger === 'string' ? options.ledger : null);
+  // The batch names its ledger; that picks the pairing unless --ledger insists.
+  const link = typeof options.ledger === 'string'
+    ? pickLink(state, options.ledger)
+    : state.links.find(item => item.ledgerId === batch.ledgerId) || pickLink(state, null);
+  if (link.ledgerId !== batch.ledgerId) {
+    fail('LEDGER_CHANGED',
+      `This batch was prepared for another ledger than the one this assistant reads now ("${link.ledgerName}"). Run \`fetch\` again and rebuild the batch from that data; its "ledgerId" must be the new overview.ledger.id.`);
+  }
 
   // --wait: the phone is locked or away; deliver when flowsi is opened again.
   const waitMinutes = options.wait === undefined ? 0

@@ -10,6 +10,7 @@
   "version": 1,
   "source": "ai-statement",
   "batchId": "cmb-statement-2026-11",
+  "ledgerId": "从数据文件 overview.ledger.id 原样复制",
   "entries": [ { "type": "transaction", "...": "..." } ]
 }
 ```
@@ -19,9 +20,10 @@
 | `format` | 固定 `flowsi-record-batch` |
 | `source` | `ai-statement`（账单）、`ai-pdf`（文档）、`ai-chat`（用户口述）之一 |
 | `batchId` | **必填**。1–64 个字符，只能用字母、数字、`.`、`_`、`-`。同一份输入要用同一个 ID（如 `cmb-statement-2026-11`），手机靠它去重；重试时不要改 |
+| `ledgerId` | **必填**。这批账是按哪个账本整理的：从你读取的数据文件里原样复制 `overview.ledger.id`。用户在手机上换了账本后，按旧账本整理的批次会被拒收（`LEDGER_CHANGED`），这是为了不让账进错账本 |
 | `entries` | 1–500 条，**每条都必须是 `"type": "transaction"`**。超过 500 条拆成几个文件，各用不同的 `batchId` |
 
-不要写 `ledgerName`：账目一律进入授权的那个账本。
+不要写 `ledgerName`。账目只会进入 `ledgerId` 指的那个账本，而且只有它仍是手机上授权给你的账本时才会被接收。
 
 ## 每条交易
 
@@ -58,7 +60,7 @@
 - 替别人垫付、之后会报销的：`"reimbursable": true`，可再给 `"reimbursePayer"`（谁报销）和 `"reimburseAmount"`（只报一部分时的金额）。
 - 比原价少付的优惠：`"discountAmount"`（原币种金额）。`amount` 仍填实付。
 
-**不要输出任何 ID。** 账户、卡、分类一律写名称，手机按名称匹配。
+**条目里不要输出任何 ID。** 账户、卡、分类一律写名称，手机按名称匹配。唯一的 ID 是文件顶层的 `ledgerId`。
 
 ## 最重要的规则：什么算 transfer
 
@@ -83,7 +85,7 @@
 ## 提交前自查
 
 1. 每条的金额、日期、商家都能在原始材料里找到。
-2. 账户名和分类名都来自刚 `fetch` 的数据，不是凭印象写的。
+2. 账户名和分类名都来自刚 `fetch` 的数据，不是凭印象写的；顶层 `ledgerId` 就是那份数据的 `overview.ledger.id`。
 3. 没有信用卡还款、没有内部互转被写成支出加收入两笔。
 4. 一份账单里同一笔钱没有出现两次（比如消费和它的"交易成功"通知）。
 5. 告诉过用户这批的笔数、时间范围和合计金额，并得到同意。
