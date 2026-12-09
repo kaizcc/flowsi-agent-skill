@@ -1,0 +1,8 @@
+{
+  "name": "flowsi-assistant-scripts",
+  "private": true,
+  "description": "Pair with the flowsi app and read a ledger over the local network.",
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  }
+}
