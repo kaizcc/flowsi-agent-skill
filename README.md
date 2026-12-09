@@ -31,7 +31,7 @@ node scripts/flowsi.js submit --file batch.json [--wait]   # 提交账目到手�
 node scripts/flowsi.js forget    # 清除这台电脑上的配对信息
 ```
 
-配对：手机打开 flowsi，进「我的 › AI › AI 助手 › 扫码连接」，扫电脑屏幕上的二维码，选择可以读取多久、是否允许提交账目。
+配对：手机打开 flowsi，进「我的 › AI › AI 助手 › 扫码连接」，扫电脑屏幕上的二维码，选择给它哪个账本、可以读取多久、是否允许提交账目。一次配对对应一个账本，要读另一个账本就再配对一次。
 
 ## 使用前请知道
 
